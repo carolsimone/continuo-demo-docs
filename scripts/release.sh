@@ -67,10 +67,8 @@
 #   REPO             — "<owner>/<repo>" sent as "repo" (see Authentication).
 #   COMMIT_SHA       — full commit sha sent as "commit_sha".
 #   FORCE_BOOTSTRAP  — "true" to promote without validation regardless of
-#                      whether production has a live release, re-baselining
-#                      every node's stored content hash (used after continuo
-#                      changes its hash formula). Default: bootstrap only when
-#                      production has no live release.
+#                      whether production has a live release. Default:
+#                      bootstrap only when production has no live release.
 #   POLL_TIMEOUT_SECONDS — wall-clock budget, in seconds, for the whole run from
 #                      the first API call: every call, retry and sleep stays
 #                      inside it, and the script exits 1 with "timeout waiting
@@ -379,10 +377,8 @@ echo "Driving release ${RELEASE_ID} (project=${PROJECT}, kind=${KIND:-dbt}, imag
 #     when production has never been seeded — the first release must bootstrap
 #     (promote without validation), since a normal release would be rejected
 #     because every cross-project upstream looks new against an empty production;
-#   - FORCE_BOOTSTRAP=true: deliberate re-baseline over a live release, needed
-#     when continuo changes its content-hash formula and every stored hash
-#     mismatches — a normal release would treat the whole estate as changed
-#     and validate the entire topology.
+#   - FORCE_BOOTSTRAP=true: deliberate promotion over a live release without
+#     validation, as after a reset that releases every project again.
 # A failed read stops the run: guessing "unseeded" would turn it into a
 # bootstrap that skips validation.
 api GET /api/v1/live-release
