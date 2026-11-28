@@ -5,7 +5,7 @@
 # Exits non-zero on the first failure. Gate every marketing push on it.
 #
 # marketing reads only its own seeds, so unlike the finance smoke there is no
-# cross-service upstream to stub.
+# cross-project upstream to stub.
 set -euo pipefail
 
 IMG=marketing-models-smoke
@@ -21,7 +21,7 @@ trap cleanup EXIT
 cleanup
 
 echo "== build marketing image (real Dockerfile) =="
-docker build -t "$IMG" -f "$ROOT/services/marketing/Dockerfile" "$ROOT/services/marketing"
+docker build -t "$IMG" -f "$ROOT/projects/marketing/Dockerfile" "$ROOT/projects/marketing"
 
 echo "== start ephemeral postgres =="
 docker network create "$NET" >/dev/null

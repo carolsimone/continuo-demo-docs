@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate services/marketing/seeds/seed_marketing_spend.csv.
+"""Generate projects/marketing/seeds/seed_marketing_spend.csv.
 
 One row per (campaign, month) for 2023-01 .. 2024-12 — the window covered by
 seed_user_acquisition. Spend and acquisition must overlap, otherwise
@@ -14,11 +14,15 @@ Run from repo root:  uv run python scripts/gen_marketing_spend.py
 """
 import csv
 import hashlib
+import logging
+import sys
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
 ROOT = Path(__file__).resolve().parents[1]
-DST = ROOT / "services" / "marketing" / "seeds" / "seed_marketing_spend.csv"
-ACQ_SRC = ROOT / "services" / "marketing" / "seeds" / "seed_user_acquisition.csv"
+DST = ROOT / "projects" / "marketing" / "seeds" / "seed_marketing_spend.csv"
+ACQ_SRC = ROOT / "projects" / "marketing" / "seeds" / "seed_user_acquisition.csv"
 
 YEARS = (2023, 2024)  # MUST match gen_users.py and gen_operational_costs.py
 
@@ -55,7 +59,7 @@ CHANNEL_AMOUNT_RANGE = {
 }
 
 # Paid to the referrer for each referred signup. Mirrored as
-# `vars: referral_bounty_eur` in services/marketing/dbt_project.yml;
+# `vars: referral_bounty_eur` in projects/marketing/dbt_project.yml;
 # assert_referral_cac_equals_bounty.sql fails the build if they drift apart.
 REFERRAL_BOUNTY_EUR = 25.0
 
@@ -148,8 +152,9 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    print(f"Wrote {len(rows)} rows to {DST.relative_to(ROOT)}")
+    log.info("Wrote %s rows to %s", len(rows), DST.relative_to(ROOT))
 
 
 if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     main()
