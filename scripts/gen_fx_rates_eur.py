@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate services/finance/seeds/seed_fx_rates_eur.csv from core's FX seed.
+"""Generate projects/finance/seeds/seed_fx_rates_eur.csv from core's FX seed.
 
 One row per distinct (currency_from, created_at::date) pair found in
 seed_fx_transactions.csv. rate_to_eur = base rate per currency + deterministic
@@ -9,12 +9,16 @@ Run from repo root:  uv run python scripts/gen_fx_rates_eur.py
 """
 import csv
 import hashlib
+import logging
+import sys
 from pathlib import Path
 from typing import Iterable
 
+log = logging.getLogger(__name__)
+
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "services" / "core" / "seeds" / "seed_fx_transactions.csv"
-DST = ROOT / "services" / "finance" / "seeds" / "seed_fx_rates_eur.csv"
+SRC = ROOT / "projects" / "core" / "seeds" / "seed_fx_transactions.csv"
+DST = ROOT / "projects" / "finance" / "seeds" / "seed_fx_rates_eur.csv"
 
 # Realistic 2024 base rates: 1 unit of <currency> in EUR.
 BASE_RATES = {
@@ -71,8 +75,9 @@ def main():
         w = csv.DictWriter(f, fieldnames=["currency", "rate_date", "rate_to_eur"])
         w.writeheader()
         w.writerows(rows)
-    print(f"Wrote {len(rows)} rows to {DST.relative_to(ROOT)}")
+    log.info("Wrote %s rows to %s", len(rows), DST.relative_to(ROOT))
 
 
 if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     main()

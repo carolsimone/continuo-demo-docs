@@ -1,25 +1,24 @@
 name: ci
 
-# continuo models a release as a SINGLE changed service (see continuo-demo's
-# release.yml, which this repo's services mirror), so a PR touching more than one
-# services/<svc>/ can never be released as-is. Catch that at PR time.
+# continuo models a release as a SINGLE changed project (see continuo-demo's
+# release.yml, which this repo's projects mirror), so a PR touching more than one
+# projects/<project>/ can never be released as-is. Catch that at PR time.
+#
+# Every pull request starts it, with no paths filter: the scripts job's glossary
+# check reads every tracked file and path, so a pull request that adds or changes
+# any file, a new one in a new folder included, is checked.
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'services/**'
-      - 'scripts/release.sh'
-      - 'scripts/tests/test_release_sh.py'
-      - '.github/workflows/ci.yml'
 
 jobs:
-  check-single-service:
+  check-single-project:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      service: ${{ steps.check.outputs.service }}
+      project: ${{ steps.check.outputs.project }}
       kind: ${{ steps.check.outputs.kind }}
     steps:
       - name: Checkout
@@ -28,71 +27,83 @@ jobs:
           # Need history to diff the PR's base against its head.
           fetch-depth: 0
 
-      - name: Ensure at most one service changed
+      - name: Ensure at most one project changed
         id: check
         run: |
           BASE="${{ github.event.pull_request.base.sha }}"
           HEAD="${{ github.event.pull_request.head.sha }}"
 
-          CHANGED="$(git diff --name-only "$BASE" "$HEAD" -- 'services/' | cut -d/ -f1-2 | sort -u)"
+          CHANGED="$(git diff --name-only "$BASE" "$HEAD" -- 'projects/' | cut -d/ -f1-2 | sort -u)"
           COUNT="$(printf '%s\n' "$CHANGED" | grep -c . || true)"
 
           if [ "$COUNT" -gt 1 ]; then
-            echo "::error::continuo accepts exactly one changed service per release; this PR touches ${COUNT}:"
+            echo "::error::continuo accepts exactly one changed project per release; this PR touches ${COUNT}:"
             printf '%s\n' "$CHANGED"
             exit 1
           fi
 
-          echo "OK: ${COUNT} service(s) changed"
+          echo "OK: ${COUNT} project(s) changed"
 
           if [ "$COUNT" -eq 1 ]; then
-            SERVICE="$(printf '%s' "$CHANGED" | cut -d/ -f2)"
-            # A service is python iff it declares contracts/ (a python-node
-            # service directory); every other service is a dbt project. A
-            # python service writes one ODCS contract per node, as
-            # contracts/<table>.odcs.yaml, and is released with the kind
-            # python-odcs. A contracts/ directory without such a file is the
-            # old contract.yaml layout, which this repository no longer uses.
-            if compgen -G "services/${SERVICE}/contracts/*.odcs.yaml" > /dev/null; then
-              KIND="python-odcs"
-            elif [ -d "services/${SERVICE}/contracts" ]; then
-              echo "::error::services/${SERVICE}/contracts holds no .odcs.yaml file: write one ODCS contract per node, as contracts/<table>.odcs.yaml"
+            PROJECT="$(printf '%s' "$CHANGED" | cut -d/ -f2)"
+            # The later jobs paste the project into their scripts and use it as
+            # a Docker image name, so a folder name that is not a plain project
+            # name is refused here.
+            if ! [[ $PROJECT =~ ^[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*$ ]]; then
+              # The value is not echoed: a newline in it would start a workflow command.
+              echo "::error::the changed folder under projects/ is not a project name: lowercase letters and digits, with '.', '_', '__' or '-' only between them, as a Docker image name is written"
+              exit 1
+            fi
+            # A file directly under projects/, or a project folder the pull
+            # request deletes, is no project a release can build.
+            if [ ! -d "projects/${PROJECT}" ]; then
+              echo "::error::projects/${PROJECT} is not a project folder in this pull request"
+              exit 1
+            fi
+            # A project has the kind python when it declares contracts/; every
+            # other project is a dbt project. A Python project writes one ODCS
+            # contract per node, as contracts/<table>.odcs.yaml. A contracts/
+            # directory without such a file is refused.
+            if compgen -G "projects/${PROJECT}/contracts/*.odcs.yaml" > /dev/null; then
+              KIND="python"
+            elif [ -d "projects/${PROJECT}/contracts" ]; then
+              echo "::error::projects/${PROJECT}/contracts holds no .odcs.yaml file: write one ODCS contract per node, as contracts/<table>.odcs.yaml"
               exit 1
             else
               KIND="dbt"
             fi
-            echo "service=${SERVICE}" >> "$GITHUB_OUTPUT"
+            echo "project=${PROJECT}" >> "$GITHUB_OUTPUT"
             echo "kind=${KIND}" >> "$GITHUB_OUTPUT"
           fi
 
-  # Python services skip dbt entirely, so nothing above exercises their
-  # contracts or scripts. Run the steps a release of the service runs before
+  # Python projects skip dbt entirely, so nothing above exercises their
+  # contracts or scripts. Run the steps a release of the project runs before
   # it uploads odcs-bundle.json: lint, validate, build the image and pack the
   # contracts against it. A broken contract, script or image fails the PR
   # instead of a release.
   python-checks:
-    needs: check-single-service
-    if: needs.check-single-service.outputs.kind == 'python-odcs'
+    needs: check-single-project
+    if: needs.check-single-project.outputs.kind == 'python'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     env:
-      SERVICE: ${{ needs.check-single-service.outputs.service }}
+      PROJECT: ${{ needs.check-single-project.outputs.project }}
       # The runtime that checks and packs the contracts must be the one the
-      # service image runs: the harness checks the image against the released
+      # project image runs: the harness checks the image against the released
       # content hash when a node starts. Move this pin only together with the
-      # FROM line of the service's Dockerfile; the first step below fails
+      # FROM line of the project's Dockerfile; the first step below fails
       # when the two differ.
-      RUNTIME_VERSION: "0.13.0"
+      RUNTIME_VERSION: "0.15.0"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Check the image base is the pinned runtime
         run: |
-          if ! grep -Eq "^FROM ghcr\.io/carolsimone/continuo-python-runtime-[a-z]+:v${RUNTIME_VERSION//./\\.}\$" "services/${SERVICE}/Dockerfile"; then
-            echo "::error::services/${SERVICE}/Dockerfile must build FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v${RUNTIME_VERSION}, the runtime CI checks the contracts with"
+          if ! grep -Eq "^FROM ghcr\.io/carolsimone/continuo-python-runtime-[a-z]+:v${RUNTIME_VERSION//./\\.}\$" "projects/${PROJECT}/Dockerfile"; then
+            echo "::error::projects/${PROJECT}/Dockerfile must build FROM ghcr.io/carolsimone/continuo-python-runtime-<engine>:v${RUNTIME_VERSION}, the runtime CI checks the contracts with"
             exit 1
           fi
 
@@ -105,29 +116,31 @@ jobs:
             uv tool install "git+https://github.com/carolsimone/continuo-python-runtime@v${RUNTIME_VERSION}"
 
       - name: Lint python scripts (no hand-written SQL)
-        run: continuo-runtime lint "services/${SERVICE}/scripts"
+        run: continuo-runtime lint "projects/${PROJECT}/scripts"
 
       - name: Validate python contracts
-        run: continuo-runtime validate "services/${SERVICE}/contracts" --dialect postgres
+        run: continuo-runtime validate "projects/${PROJECT}/contracts" --dialect postgres --project "${PROJECT}"
 
-      - name: Build the service image
-        run: docker build -t "${SERVICE}:ci" "services/${SERVICE}"
+      - name: Build the project image
+        run: docker build -t "${PROJECT}:ci" "projects/${PROJECT}"
 
       # The same pack a release runs. It checks the contracts again, lints the
       # scripts and reads the image's package list with docker run. The bundle
       # stays on the runner: a PR releases nothing.
       - name: Pack the contracts
         run: |
-          continuo-runtime pack "services/${SERVICE}/contracts" \
-            --service "${SERVICE}" \
-            --repo-root "services/${SERVICE}" \
-            --image "${SERVICE}:ci" \
+          continuo-runtime pack "projects/${PROJECT}/contracts" \
+            --project "${PROJECT}" \
+            --repo-root "projects/${PROJECT}" \
+            --image "${PROJECT}:ci" \
             --dialect postgres \
             --out "${RUNNER_TEMP}/odcs-bundle.json"
 
   # release.sh is the only path from CD into continuo, so it is linted and
-  # exercised against a stub of continuo's release API on every change to it.
-  release-script:
+  # exercised against a stub of continuo's release API on every pull request,
+  # together with the seed generators and the glossary check, which reads every
+  # tracked file and path for the names continuo's glossary retired.
+  scripts:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -142,5 +155,5 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Test release.sh
-        run: uvx pytest==9.1.1 scripts/tests/test_release_sh.py -v
+      - name: Test the scripts
+        run: uvx pytest==9.1.1 scripts/tests -v

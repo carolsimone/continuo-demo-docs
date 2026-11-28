@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
-# release.sh — drive a continuo blue/green release from CD.
+# release.sh — drive a continuo release from CD: submit it, then follow the candidate
+# release to its promotion or rejection.
 #
-# The calling workflow only builds and pushes the service image. dbt compile and
+# The calling workflow only builds and pushes the project image. dbt compile and
 # manifest upload happen inside continuo. This script talks to continuo's public
 # release API (`/api/v1` on the ui, reached at CONTINUO_URL) over HTTPS with a
 # bearer token, and:
-#   1. reads GET /api/v1/current-prod — if current_prod is unseeded, this run is
-#      a bootstrap (promote without validation);
+#   1. reads GET /api/v1/live-release — if production has no live release yet,
+#      this run is a bootstrap (promote without validation);
 #   2. POSTs the release to /api/v1/releases (continuo replies 202 Accepted
 #      immediately);
 #   3. polls GET /api/v1/releases/<id> to a terminal status, failing on
@@ -16,11 +17,11 @@
 # The API is documented in continuo's deploy/README.md, section "Releasing from
 # CI (GitHub Actions)".
 #
-# continuo models a release as a SINGLE changed service: POST /releases takes
-# one {service, image_tag} and continuo reconstructs the full manifest set from
-# the live service_prod pointers. continuo runs dbt compile internally to
+# continuo models a release as a SINGLE changed project: POST /releases takes
+# one {project, image_tag} and continuo reconstructs the full manifest set from
+# the production pointers. continuo runs dbt compile internally to
 # produce the manifest; the caller never touches S3 for a dbt release. The
-# canonical key <service>/<release_id>/manifest.json is derived by continuo — so
+# canonical key <project>/<release_id>/manifest.json is derived by continuo — so
 # it is not sent in the body.
 #
 # Authentication. Every call carries `Authorization: Bearer <token>`:
@@ -31,13 +32,13 @@
 #     afresh for each API call (these tokens expire within minutes), with the
 #     origin of CONTINUO_URL as its audience. The job must grant
 #     `permissions: id-token: write`, and the repository must be bound to the
-#     service in continuo's `ciAuth.bindings`.
+#     project in continuo's `ciAuth.bindings`.
 # The token is never printed.
 #
 # A CI token carries the repository and commit, so REPO and COMMIT_SHA must be
 # equal to the token's or be left unset. An operator token must send both. A CI
 # bootstrap is refused (403 bootstrap_not_allowed) unless the repository's
-# binding sets `allowBootstrap: true`; bootstrapping a service is an operator
+# binding sets `allowBootstrap: true`; bootstrapping a project is an operator
 # action.
 #
 # Required environment:
@@ -46,30 +47,28 @@
 #   RELEASE_ID       — unique per run, e.g. rel-<shortsha>-<runid>; letters,
 #                      digits, '.', '_' and '-', starting with a letter or digit,
 #                      at most 128 characters
-#   SERVICE          — the single changed service, e.g. service-3
-#   IMAGE_TAG        — that service's image tag: a dbt release passes the bare
+#   PROJECT          — the single changed project, e.g. project-3
+#   IMAGE_TAG        — that project's image tag: a dbt release passes the bare
 #                      short sha (continuo composes the pull ref itself); a
-#                      python release (KIND=python-odcs or python) passes the
-#                      full pullable registry ref, since continuo runs that
-#                      verbatim.
+#                      Python release (KIND=python) passes the full pullable
+#                      registry ref, since continuo runs that verbatim.
 #
 # Optional:
 #   CONTINUO_TOKEN   — bearer token to use instead of the GitHub Actions OIDC
 #                      token (see Authentication).
-#   KIND             — the kind of the service: "dbt" or unset for a dbt
-#                      project (the body carries no "kind" field);
-#                      "python-odcs" for a python-node service whose contracts
-#                      are contracts/*.odcs.yaml files, with odcs-bundle.json
-#                      uploaded to <service>/<release_id>/ first; "python" for
-#                      one still on a single contract.yaml. Both python kinds
-#                      are sent as "kind" in the body. Any other value stops
-#                      the script before any request.
+#   KIND             — the project kind: "dbt", "python" or "ontology". "dbt",
+#                      or leaving it unset, sends no "kind" field at all.
+#                      "python" marks a Python project, whose data contracts are
+#                      contracts/*.odcs.yaml files, with odcs-bundle.json
+#                      uploaded to <project>/<release_id>/ first; "ontology" the
+#                      one project that holds the company's ontology file. Each
+#                      of the two adds "kind":"<value>" to the body. Any other
+#                      value stops the script before any request.
 #   REPO             — "<owner>/<repo>" sent as "repo" (see Authentication).
 #   COMMIT_SHA       — full commit sha sent as "commit_sha".
 #   FORCE_BOOTSTRAP  — "true" to promote without validation regardless of
-#                      current_prod state, re-baselining every node's stored
-#                      content hash (used after continuo changes its hash
-#                      formula). Default: bootstrap only when prod is unseeded.
+#                      whether production has a live release. Default:
+#                      bootstrap only when production has no live release.
 #   POLL_TIMEOUT_SECONDS — wall-clock budget, in seconds, for the whole run from
 #                      the first API call: every call, retry and sleep stays
 #                      inside it, and the script exits 1 with "timeout waiting
@@ -102,7 +101,7 @@ set -euo pipefail
 
 : "${CONTINUO_URL:?CONTINUO_URL must be set}"
 : "${RELEASE_ID:?RELEASE_ID must be set}"
-: "${SERVICE:?SERVICE must be set}"
+: "${PROJECT:?PROJECT must be set}"
 : "${IMAGE_TAG:?IMAGE_TAG must be set}"
 CONTINUO_TOKEN="${CONTINUO_TOKEN:-}"
 KIND="${KIND:-}"
@@ -118,8 +117,8 @@ CONNECT_TIMEOUT=10
 MAX_TIME=30
 
 case "$KIND" in
-  "" | dbt | python | python-odcs) ;;
-  *) echo "release.sh: unknown KIND \"${KIND}\": expected dbt, python or python-odcs" >&2; exit 2 ;;
+  "" | dbt | python | ontology) ;;
+  *) echo "release.sh: unknown KIND \"${KIND}\": expected dbt, python or ontology" >&2; exit 2 ;;
 esac
 
 for tool in curl jq; do
@@ -367,42 +366,40 @@ api_fail() {
     echo "response body: ${snippet}" >&2
   fi
   if [ "$HTTP_STATUS" = "403" ] && [ "$code" = "bootstrap_not_allowed" ]; then
-    echo "Bootstrapping this service needs an operator token (CONTINUO_TOKEN) or a ciAuth binding with allowBootstrap: true." >&2
+    echo "Bootstrapping this project needs an operator token (CONTINUO_TOKEN) or a ciAuth binding with allowBootstrap: true." >&2
   fi
 }
 
-echo "Driving release ${RELEASE_ID} (service=${SERVICE}, kind=${KIND:-dbt}, image_tag=${IMAGE_TAG}) against ${BASE_URL}"
+echo "Driving release ${RELEASE_ID} (project=${PROJECT}, kind=${KIND:-dbt}, image_tag=${IMAGE_TAG}) against ${BASE_URL}"
 
 # Bootstrap decision, two paths:
-#   - unseeded prod: GET /api/v1/current-prod returns current_prod_release_id=""
+#   - no live release: GET /api/v1/live-release returns live_release_id=""
 #     when production has never been seeded — the first release must bootstrap
 #     (promote without validation), since a normal release would be rejected
-#     because every cross-service upstream looks new against empty prod;
-#   - FORCE_BOOTSTRAP=true: deliberate re-baseline of a seeded prod, needed
-#     when continuo changes its content-hash formula and every stored hash
-#     mismatches — a normal release would treat the whole estate as changed
-#     and validate the entire topology.
+#     because every cross-project upstream looks new against an empty production;
+#   - FORCE_BOOTSTRAP=true: deliberate promotion over a live release without
+#     validation, as after a reset that releases every project again.
 # A failed read stops the run: guessing "unseeded" would turn it into a
 # bootstrap that skips validation.
-api GET /api/v1/current-prod
+api GET /api/v1/live-release
 if [ "$HTTP_STATUS" != "200" ]; then
-  api_fail "GET /api/v1/current-prod"
+  api_fail "GET /api/v1/live-release"
   exit 1
 fi
-CUR_ID="$(jq -r '.current_prod_release_id // empty' <<<"$HTTP_BODY")"
-if [ "$FORCE_BOOTSTRAP" = "true" ] || [ -z "$CUR_ID" ]; then BOOTSTRAP=true; else BOOTSTRAP=false; fi
-echo "current_prod release_id='${CUR_ID}' force_bootstrap=${FORCE_BOOTSTRAP} -> bootstrap=${BOOTSTRAP}"
+LIVE_ID="$(jq -r '.live_release_id // empty' <<<"$HTTP_BODY")"
+if [ "$FORCE_BOOTSTRAP" = "true" ] || [ -z "$LIVE_ID" ]; then BOOTSTRAP=true; else BOOTSTRAP=false; fi
+echo "live release_id='${LIVE_ID}' force_bootstrap=${FORCE_BOOTSTRAP} -> bootstrap=${BOOTSTRAP}"
 
 BODY="$(jq -n \
   --arg release_id "$RELEASE_ID" \
-  --arg service "$SERVICE" \
+  --arg project "$PROJECT" \
   --arg image_tag "$IMAGE_TAG" \
   --argjson bootstrap "$BOOTSTRAP" \
   --arg kind "$KIND" \
   --arg repo "$REPO" \
   --arg commit_sha "$COMMIT_SHA" \
-  '{release_id: $release_id, service: $service, image_tag: $image_tag, bootstrap: $bootstrap}
-   + (if ($kind == "python" or $kind == "python-odcs") then {kind: $kind} else {} end)
+  '{release_id: $release_id, project: $project, image_tag: $image_tag, bootstrap: $bootstrap}
+   + (if ($kind == "python" or $kind == "ontology") then {kind: $kind} else {} end)
    + (if $repo != "" then {repo: $repo} else {} end)
    + (if $commit_sha != "" then {commit_sha: $commit_sha} else {} end)')"
 echo "POST /api/v1/releases ${BODY}"
