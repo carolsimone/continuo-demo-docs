@@ -24,3 +24,17 @@ models:
         tests:
           - unique
           - not_null
+
+seeds:
+  # A seed declares every column of its CSV header: continuo builds the seed's
+  # data contract from these, and rejects a release whose seed declares
+  # other columns than its CSV holds (invalid_contract).
+  - name: seed_table_1
+    columns:
+      - name: id
+  - name: seed_table_2
+    columns:
+      - name: id
+  - name: seed_table_3
+    columns:
+      - name: id

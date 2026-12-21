@@ -95,7 +95,7 @@ jobs:
       # content hash when a node starts. Move this pin only together with the
       # FROM line of the project's Dockerfile; the first step below fails
       # when the two differ.
-      RUNTIME_VERSION: "0.15.0"
+      RUNTIME_VERSION: "0.21.0"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

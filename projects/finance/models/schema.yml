@@ -120,6 +120,14 @@ seeds:
         tests:
           - unique
           - not_null
+      - name: cost_date
+        description: "First day of the month the cost belongs to."
+      - name: category
+        description: "Cost category."
+      - name: subcategory
+        description: "Cost subcategory within its category."
+      - name: cost_type
+        description: "Kind of cost, such as fixed or variable."
       - name: amount
         tests:
           - not_null
