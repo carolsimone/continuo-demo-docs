@@ -50,7 +50,7 @@ projects/        # one directory per project.
                  #     continuo starts only an image whose user is a number other than 0)
                  #   Python project: contracts/<table>.odcs.yaml (one ODCS contract
                  #     per node), scripts/*.py, Dockerfile
-                 #     (FROM ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0,
+                 #     (FROM ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0,
                  #     which runs as USER 65532:65532)
 scripts/         # repo CD/utility tooling: release.sh, gen_users.py, gen_transactions.py,
                  #   gen_fx_rates_eur.py, gen_marketing_spend.py, gen_operational_costs.py
@@ -113,8 +113,8 @@ uvx pytest==9.1.1 scripts/tests
 # Python projects: lint, validate and pack with continuo-runtime. Pinned exactly
 # (the same pin as ci.yml, and the same runtime as the FROM line of
 # projects/project-py/Dockerfile) — move all three together:
-uv tool install continuo-python-runtime==0.21.0 || \
-  uv tool install "git+https://github.com/carolsimone/continuo-python-runtime@v0.21.0"
+uv tool install continuo-python-runtime==0.22.0 || \
+  uv tool install "git+https://github.com/carolsimone/continuo-python-runtime@v0.22.0"
 continuo-runtime lint projects/project-py/scripts/
 continuo-runtime validate projects/project-py/contracts --dialect postgres --project project-py
 docker build -t project-py:v1 projects/project-py

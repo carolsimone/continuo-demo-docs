@@ -2,12 +2,12 @@
 # this project's ODCS contracts and scripts. One image serves every node this
 # project declares; the harness picks the node from NODE_ID at run time.
 #
-# The base is continuo-python-runtime 0.21.0, the runtime continuo 0.26.0
+# The base is continuo-python-runtime 0.22.0, the runtime continuo 0.27.0
 # validates with. Keep this tag equal to the runtime that CI uses to validate
 # and pack the contracts (RUNTIME_VERSION in .github/workflows/ci.yml): the
 # harness checks the image against the released content hash when a node
 # starts.
-FROM ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.21.0
+FROM ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.22.0
 COPY contracts/ /app/contracts/
 COPY scripts/ /app/scripts/
 # The runtime base already sets USER 65532:65532. continuo runs every Job
